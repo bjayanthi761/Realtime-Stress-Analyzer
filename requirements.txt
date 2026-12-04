@@ -9,3 +9,5 @@ pandas
 matplotlib
 setuptools==80.9.0
 moviepy==1.0.3
+streamlit-webrtc
+av

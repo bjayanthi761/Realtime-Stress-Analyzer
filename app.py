@@ -1,4 +1,7 @@
 # app.py
+import av
+import threading
+from streamlit_webrtc import webrtc_streamer
 import streamlit as st
 from deepface import DeepFace
 from fer.fer import FER
@@ -161,61 +164,91 @@ USER = st.session_state.user
 # -----------------------------
 # CAMERA CONTROLS
 # -----------------------------
+# CAMERA CONTROLS
+
+# -----------------------------
+# CAMERA CONTROLS - WEBRTC
+# -----------------------------
 st.sidebar.header("📷 Camera Controls")
-interval = st.sidebar.slider("Detection Interval (seconds)", 2, 30, 5)
-start = st.sidebar.button("Start Camera")
-stop = st.sidebar.button("Stop Camera")
 
-if "cam" not in st.session_state:
-    st.session_state.cam = False
+interval = st.sidebar.slider(
+    "Detection Interval (seconds)", 2, 30, 5
+)
 
-if start:
-    st.session_state.cam = True
-if stop:
-    st.session_state.cam = False
+st.subheader("📷 Live Camera")
 
-frame_spot = st.empty()
-emotion_spot = st.empty()
+# Separate state for this user's camera session
+camera_lock = threading.Lock()
+camera_data = {
+    "last_detection": 0,
+    "emotion": "Waiting",
+    "stress": "Waiting"
+}
 
-if st.session_state.cam:
-    fer = FER(mtcnn=True)
-    cam = cv2.VideoCapture(0)
-    last = 0
+def video_frame_callback(frame):
+    img = frame.to_ndarray(format="bgr24")
 
-    try:
-        while st.session_state.cam:
-            ret, frame = cam.read()
-            if not ret:
-                break
+    now = time.time()
 
-            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            now = time.time()
+    with camera_lock:
+        if now - camera_data["last_detection"] >= interval:
+            camera_data["last_detection"] = now
 
-            if now - last >= interval:
-                try:
-                    d = DeepFace.analyze(rgb, actions=["emotion"], enforce_detection=False)
-                    emotion = d[0]["dominant_emotion"]
-                except:
-                    emotion = "neutral"
+            try:
+                result = DeepFace.analyze(
+                    img,
+                    actions=["emotion"],
+                    enforce_detection=False
+                )
 
+                emotion = result[0]["dominant_emotion"]
                 stress = map_stress(emotion)
+
+                camera_data["emotion"] = emotion
+                camera_data["stress"] = stress
+
                 save_history(USER, emotion, stress)
 
-                emotion_spot.success(
-                    f"Detected Emotion: {emotion} | Stress Class: {stress}"
-                )
-                last = now
+            except Exception:
+                camera_data["emotion"] = "Detection unavailable"
+                camera_data["stress"] = "Unknown"
 
-            cv2.putText(
-                rgb, f"{emotion} ({stress})",
-                (30, 40),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                1, (255, 0, 0), 2
-            )
-            frame_spot.image(rgb)
-            time.sleep(0.05)
-    finally:
-        cam.release()
+        emotion = camera_data["emotion"]
+        stress = camera_data["stress"]
+
+    cv2.putText(
+        img,
+        f"{emotion} | Stress: {stress}",
+        (20, 40),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.8,
+        (0, 255, 0),
+        2
+    )
+
+    return av.VideoFrame.from_ndarray(
+        img, format="bgr24"
+    )
+
+
+ctx = webrtc_streamer(
+    key="stress-camera",
+    video_frame_callback=video_frame_callback,
+    rtc_configuration={
+        "iceServers": [
+            {"urls": ["stun:stun.l.google.com:19302"]}
+        ]
+    },
+    media_stream_constraints={
+        "video": True,
+        "audio": False
+    }
+)
+
+if ctx.state.playing:
+    st.success("Camera is connected!")
+else:
+    st.info("Click START and allow camera permission in your browser.")
 
 # -----------------------------
 # ANALYTICS + TIME FILTER
