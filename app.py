@@ -8,6 +8,8 @@ from fer.fer import FER
 import cv2, time, datetime, sqlite3, hashlib, io
 import pandas as pd
 import matplotlib.pyplot as plt
+import av
+from streamlit_webrtc import webrtc_streamer, VideoProcessorBase
 
 # -----------------------------
 # CONFIG
@@ -177,22 +179,23 @@ interval = st.sidebar.slider(
 
 st.subheader("📷 Live Camera")
 
-# Separate state for this user's camera session
-camera_lock = threading.Lock()
-camera_data = {
-    "last_detection": 0,
-    "emotion": "Waiting",
-    "stress": "Waiting"
-}
 
-def video_frame_callback(frame):
-    img = frame.to_ndarray(format="bgr24")
+class StressVideoProcessor(VideoProcessorBase):
 
-    now = time.time()
+    def __init__(self, user, detection_interval):
+        self.user = user
+        self.detection_interval = detection_interval
+        self.last_detection = 0
+        self.emotion = "Waiting for face"
+        self.stress = "Waiting"
 
-    with camera_lock:
-        if now - camera_data["last_detection"] >= interval:
-            camera_data["last_detection"] = now
+    def recv(self, frame):
+
+        img = frame.to_ndarray(format="bgr24")
+
+        current_time = time.time()
+
+        if current_time - self.last_detection >= self.detection_interval:
 
             try:
                 result = DeepFace.analyze(
@@ -204,36 +207,42 @@ def video_frame_callback(frame):
                 emotion = result[0]["dominant_emotion"]
                 stress = map_stress(emotion)
 
-                camera_data["emotion"] = emotion
-                camera_data["stress"] = stress
+                self.emotion = emotion
+                self.stress = stress
 
-                save_history(USER, emotion, stress)
+                save_history(self.user, emotion, stress)
 
-            except Exception:
-                camera_data["emotion"] = "Detection unavailable"
-                camera_data["stress"] = "Unknown"
+            except Exception as e:
+                self.emotion = "Detection error"
+                self.stress = "Unknown"
 
-        emotion = camera_data["emotion"]
-        stress = camera_data["stress"]
+            self.last_detection = current_time
 
-    cv2.putText(
-        img,
-        f"{emotion} | Stress: {stress}",
-        (20, 40),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.8,
-        (0, 255, 0),
-        2
-    )
+        display_text = (
+            f"Emotion: {self.emotion} | Stress: {self.stress}"
+        )
 
-    return av.VideoFrame.from_ndarray(
-        img, format="bgr24"
-    )
+        cv2.putText(
+            img,
+            display_text,
+            (20, 40),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.7,
+            (0, 255, 0),
+            2
+        )
+
+        return av.VideoFrame.from_ndarray(
+            img,
+            format="bgr24"
+        )
 
 
 ctx = webrtc_streamer(
     key="stress-camera",
-    video_frame_callback=video_frame_callback,
+    video_processor_factory=lambda: StressVideoProcessor(
+        USER, interval
+    ),
     rtc_configuration={
         "iceServers": [
             {"urls": ["stun:stun.l.google.com:19302"]}
@@ -242,14 +251,20 @@ ctx = webrtc_streamer(
     media_stream_constraints={
         "video": True,
         "audio": False
-    }
+    },
+    async_processing=True
 )
 
 if ctx.state.playing:
-    st.success("Camera is connected!")
+    st.success("Camera connected. Detecting emotions...")
 else:
-    st.info("Click START and allow camera permission in your browser.")
+    st.info(
+        "Click START and allow camera permission to begin detection."
+    )
 
+# -----------------------------
+# ANALYTICS + TIME FILTER
+# -----------------------------
 # -----------------------------
 # ANALYTICS + TIME FILTER
 # -----------------------------
