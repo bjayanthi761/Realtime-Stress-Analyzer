@@ -7,3 +7,4 @@ pandas
 numpy
 matplotlib
 tf-keras
+setuptools==81.0.0
