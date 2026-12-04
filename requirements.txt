@@ -1,0 +1,8 @@
+streamlit
+deepface
+fer
+opencv-python-headless
+tensorflow
+pandas
+numpy
+matplotlib
