@@ -1,7 +1,7 @@
 # app.py
 import streamlit as st
 from deepface import DeepFace
-from fer import FER
+from fer.fer import FER
 import cv2, time, datetime, sqlite3, hashlib, io
 import pandas as pd
 import matplotlib.pyplot as plt
